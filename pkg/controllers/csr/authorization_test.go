@@ -78,7 +78,7 @@ func TestReconcileDoesNotReapproveDecidedRequests(t *testing.T) {
 			}))
 			controller.client = &csrReadClient{request: request, claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
 
-			_, err := controller.Reconcile(context.Background())
+			err := reconcileAll(controller)
 			require.NoError(t, err)
 			require.Empty(t, double.recordedApprovals())
 			require.Empty(t, double.recordedReviews(), "a decided request must not even be authorized")
@@ -95,7 +95,7 @@ func TestReconcileFailsClosedWhenClaimsCannotBeRead(t *testing.T) {
 	}))
 	controller.client = &csrReadClient{request: bootstrapCSR(encodePEMBlocks(fixture.blocks(t))), claimError: readErr}
 
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.ErrorIs(t, err, readErr)
 	require.Empty(t, double.recordedApprovals())
 }
@@ -116,7 +116,7 @@ func TestReconcileContinuesAfterTemporaryIdentityFailure(t *testing.T) {
 	}))
 	controller.client = &csrReadClient{requests: []*certv1.CertificateSigningRequest{failing, selfRenewal}, claims: []karpv1.NodeClaim{claimForFixture(t, "pending"), other}}
 
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.Error(t, err, "the temporary identity failure is reported for retry")
 
 	approvals := double.recordedApprovals()
@@ -139,7 +139,7 @@ func TestReconcileSkipsUnrelatedBatchBeforeReadingClaims(t *testing.T) {
 		requests:   []*certv1.CertificateSigningRequest{decided, otherSigner, unknownUser},
 		claimError: errors.New("NodeClaims must not be read for this batch"),
 	}
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.NoError(t, err)
 	require.Empty(t, double.recordedReviews())
 	require.Empty(t, double.recordedApprovals())
@@ -166,7 +166,7 @@ func TestReconcileBoundsEachRequestIndependently(t *testing.T) {
 		return fixtureIdentity(t, fixture), nil
 	}))
 	controller.client = &csrReadClient{requests: []*certv1.CertificateSigningRequest{first, second}, claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	approvals := double.recordedApprovals()
 	require.Len(t, approvals, 1)
@@ -202,7 +202,7 @@ func TestReconcileIndependentAttestationFixture(t *testing.T) {
 					Zone: attestationVM.Zone, Name: attestationVM.Name, NumericID: attestationVM.ID, AttestationKeyPEM: fixture.AttestationKey}, nil
 			}))
 			controller.client = &csrReadClient{request: bootstrapCSR(request), claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
-			_, err := controller.Reconcile(context.Background())
+			err := reconcileAll(controller)
 			require.NoError(t, err)
 			if tt.differentKey {
 				require.Empty(t, double.recordedApprovals())
@@ -225,7 +225,7 @@ func TestReconcileReportsApprovalConflict(t *testing.T) {
 	}))
 	controller.client = &csrReadClient{request: bootstrapCSR(encodePEMBlocks(fixture.blocks(t))), claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
 
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.Error(t, err, "a lost approval race is reported and retried against the reloaded request")
 	require.Empty(t, double.recordedApprovals())
 }
@@ -248,16 +248,24 @@ func (c *csrReadClient) Patch(_ context.Context, obj client.Object, _ client.Pat
 	return nil
 }
 
+// reconcileAll reconciles each request the read client holds, one after the
+// other as the work queue delivers them, and joins the errors.
+func reconcileAll(controller *Controller) error {
+	reads := controller.client.(*csrReadClient)
+	requests := reads.requests
+	if reads.request != nil {
+		requests = []*certv1.CertificateSigningRequest{reads.request}
+	}
+	var errs []error
+	for _, request := range requests {
+		_, err := controller.Reconcile(context.Background(), request.DeepCopy())
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
 func (c *csrReadClient) List(_ context.Context, list client.ObjectList, _ ...client.ListOption) error {
 	switch objects := list.(type) {
-	case *certv1.CertificateSigningRequestList:
-		requests := c.requests
-		if c.request != nil {
-			requests = []*certv1.CertificateSigningRequest{c.request}
-		}
-		for _, request := range requests {
-			objects.Items = append(objects.Items, *request.DeepCopy())
-		}
 	case *karpv1.NodeClaimList:
 		if c.claimError != nil {
 			return c.claimError
@@ -406,7 +414,7 @@ func TestReconcileRecordsEnrollmentOnlyForApprovedBootstrap(t *testing.T) {
 			reads := &csrReadClient{request: tt.csr(t), claims: tt.claims}
 			controller.client = reads
 
-			_, err := controller.Reconcile(context.Background())
+			err := reconcileAll(controller)
 			require.NoError(t, err)
 
 			if !tt.record {
@@ -417,6 +425,47 @@ func TestReconcileRecordsEnrollmentOnlyForApprovedBootstrap(t *testing.T) {
 			require.Len(t, reads.patched, 1)
 			require.Equal(t, "pending", reads.patched[0].Name)
 			require.Equal(t, "2026-11-24T12:00:00Z", reads.patched[0].Annotations[v1alpha1.AnnotationKubeletEnrolledAt])
+		})
+	}
+}
+
+// Each request decides on its own whether and how the work queue brings it back.
+func TestReconcileRequeuesPerRequest(t *testing.T) {
+	fixture := newAttestationFixture(t)
+	pending := func() *certv1.CertificateSigningRequest { return bootstrapCSR(encodePEMBlocks(fixture.blocks(t))) }
+	decided := func(reason string) *certv1.CertificateSigningRequest {
+		request := pending()
+		request.Status.Conditions = []certv1.CertificateSigningRequestCondition{{Type: certv1.CertificateApproved, Status: "True", Reason: reason}}
+		return request
+	}
+	unavailable := errors.New("unavailable")
+
+	for _, tt := range []struct {
+		name        string
+		csr         *certv1.CertificateSigningRequest
+		reads       *csrReadClient
+		identityErr error
+		requeue     time.Duration
+		err         error
+	}{
+		{name: "candidate without a launched claim is looked at again", csr: pending(), reads: &csrReadClient{}, requeue: 30 * time.Second},
+		{name: "temporary failure is retried with backoff", csr: pending(), reads: &csrReadClient{claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}, identityErr: unavailable, err: unavailable},
+		{name: "request decided by another approver is left alone", csr: decided("SomeoneElse"), reads: &csrReadClient{claimError: unavailable}},
+		{name: "own approval with a recorded enrollment is done", csr: decided(autoApproverReason), reads: &csrReadClient{}},
+		{name: "own approval whose claim cannot be read is retried", csr: decided(autoApproverReason), reads: &csrReadClient{claimError: unavailable}, err: unavailable},
+		{name: "own approval whose annotation write fails is retried", csr: decided(autoApproverReason), reads: &csrReadClient{claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}, patchError: unavailable}, err: unavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api, double := newKubeAPIDouble(t)
+			controller := newTestController(t, api, identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIdentity, error) {
+				return nil, tt.identityErr
+			}))
+			controller.client = tt.reads
+
+			result, err := controller.Reconcile(context.Background(), tt.csr)
+			require.ErrorIs(t, err, tt.err)
+			require.Equal(t, tt.requeue, result.RequeueAfter)
+			require.Empty(t, double.recordedApprovals())
 		})
 	}
 }
@@ -435,7 +484,7 @@ func TestReconcileRecordsNoEnrollmentWhenApprovalFails(t *testing.T) {
 	}
 	controller.client = reads
 
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.Error(t, err)
 	require.Empty(t, reads.patched, "a claim must not look enrolled while its certificate request is unapproved")
 }
@@ -471,7 +520,7 @@ func TestReconcileRetriesMissedEnrollmentOnlyForOwnApprovals(t *testing.T) {
 			reads := &csrReadClient{request: tt.csr, claims: []karpv1.NodeClaim{tt.claim}}
 			controller.client = reads
 
-			_, err := controller.Reconcile(context.Background())
+			err := reconcileAll(controller)
 			require.NoError(t, err)
 			require.Empty(t, double.recordedApprovals(), "the approval loop must not reapprove a decided request")
 			if tt.record {

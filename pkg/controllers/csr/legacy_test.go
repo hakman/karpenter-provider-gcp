@@ -410,7 +410,7 @@ func TestLegacyBootstrapAuthorization(t *testing.T) {
 			controller := NewController(api, instances, policy)
 			controller.client = &csrReadClient{request: csr, claims: claims}
 
-			_, err := controller.Reconcile(context.Background())
+			err := reconcileAll(controller)
 			if tc.wantRetry {
 				require.Error(t, err)
 				require.True(t, isRetryable(err), "an unknown state must stay retryable, got %v", err)
@@ -457,7 +457,7 @@ func TestLegacyBootstrapReadsPolicyForEveryAttempt(t *testing.T) {
 
 	var approvedAfter []int
 	for attempt := 1; attempt <= 4; attempt++ {
-		_, _ = controller.Reconcile(context.Background())
+		_ = reconcileAll(controller)
 		approvedAfter = append(approvedAfter, len(double.recordedApprovals()))
 	}
 	require.Equal(t, []int{1, 1, 1, 2}, approvedAfter, "only the attempts that read a disabled policy approve")
@@ -475,7 +475,7 @@ func TestLegacyBootstrapReadsPolicyForEveryAttempt(t *testing.T) {
 		requests: []*certv1.CertificateSigningRequest{first, second},
 		claims:   []karpv1.NodeClaim{launchedLegacyClaim()},
 	}
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.NoError(t, err)
 	require.Equal(t, 2, policy.reads)
 	approvals := double.recordedApprovals()
@@ -501,7 +501,7 @@ func TestLegacyFailureDoesNotBlockIndependentRequests(t *testing.T) {
 		claims:   []karpv1.NodeClaim{launchedLegacyClaim(), registeredNodeClaim("other", nodeName, 42)},
 	}
 
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.Error(t, err, "the unknown policy is reported for retry")
 	require.Equal(t, 1, policy.reads, "self renewal must not read the policy")
 
@@ -527,7 +527,7 @@ func TestTPMBootstrapRequesterGetsNoLegacyFallback(t *testing.T) {
 			controller := NewController(api, &legacyInstances{t: t, incarnation: liveIncarnation()}, policy)
 			controller.client = &csrReadClient{request: csr, claims: []karpv1.NodeClaim{launchedLegacyClaim()}}
 
-			_, err := controller.Reconcile(context.Background())
+			err := reconcileAll(controller)
 			require.NoError(t, err)
 			require.Empty(t, double.recordedApprovals())
 			require.Empty(t, double.recordedReviews())
@@ -548,7 +548,7 @@ func TestLegacyBootstrapRecordsEnrollment(t *testing.T) {
 	reads := &csrReadClient{request: legacyCSR(legacyRequestPEM(t, nil)), claims: []karpv1.NodeClaim{claim}}
 	controller.client = reads
 
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.NoError(t, err)
 	require.Len(t, double.recordedApprovals(), 1)
 	require.Len(t, reads.patched, 1)

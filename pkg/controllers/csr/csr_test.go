@@ -801,7 +801,7 @@ func TestAuthorizeKubeletClientCSR(t *testing.T) {
 			controller := newTestController(t, api, identity)
 			controller.client = &csrReadClient{request: tc.csr(t, fixture), claims: tc.claims(t, fixture)}
 
-			_, err := controller.Reconcile(context.Background())
+			err := reconcileAll(controller)
 			if tc.wantRetry {
 				require.Error(t, err)
 				require.True(t, isRetryable(err), "temporary failures must stay retryable, got %v", err)
@@ -845,7 +845,7 @@ func TestAuthorizeKubeletClientCSRPropagatesOriginalIdentity(t *testing.T) {
 	}))
 	controller.client = &csrReadClient{request: request, claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
 
-	_, err := controller.Reconcile(context.Background())
+	err := reconcileAll(controller)
 	require.NoError(t, err)
 
 	reviews := double.recordedReviews()
