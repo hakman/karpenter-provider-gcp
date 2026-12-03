@@ -33,8 +33,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	controllerruntime "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis"
@@ -339,6 +341,13 @@ func (c *Controller) Register(ctx context.Context, m manager.Manager) error {
 	c.client = m.GetClient()
 	return controllerruntime.NewControllerManagedBy(m).
 		Named("csr-controller").
-		For(&certv1.CertificateSigningRequest{}).
+		// Reconcile handles all CSRs in one pass and requeues its request. Every
+		// CSR event maps to the one singleton request, so that only one periodic
+		// pass exists. A request per CSR name would add one for each name seen.
+		Watches(&certv1.CertificateSigningRequest{}, handler.EnqueueRequestsFromMapFunc(
+			func(context.Context, client.Object) []reconcile.Request {
+				return []reconcile.Request{{}}
+			},
+		)).
 		Complete(singleton.AsReconciler(c))
 }
