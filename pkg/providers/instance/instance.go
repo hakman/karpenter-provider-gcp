@@ -462,14 +462,14 @@ func (p *DefaultProvider) findInstanceByNodeClaim(ctx context.Context, nodeClaim
 	return instance, nil
 }
 
-// ownsComputeInstance reports whether inst belongs to this cluster: in self-hosted
-// mode its cluster-name metadata must equal clusterName, and any stamped
-// cluster-location label must match clusterLocation.
+// ownsComputeInstance reports whether a same-named inst belongs to this cluster. Only
+// self-hosted mode filters: its cluster-name metadata must equal clusterName and any
+// stamped cluster-location label must match clusterLocation.
 func (p *DefaultProvider) ownsComputeInstance(ctx context.Context, inst *compute.Instance) bool {
-	if options.FromContext(ctx).IsSelfHosted() && !metadata.HasValue(inst.Metadata, metadata.ClusterNameKey, p.clusterName) {
-		return false
+	if !options.FromContext(ctx).IsSelfHosted() {
+		return true
 	}
-	return p.matchesClusterLocation(inst.Labels)
+	return metadata.HasValue(inst.Metadata, metadata.ClusterNameKey, p.clusterName) && p.matchesClusterLocation(inst.Labels)
 }
 
 func lastPathSegment(value string) string {
@@ -641,7 +641,7 @@ func (p *DefaultProvider) createWithCapacityType(ctx context.Context, nodeClass 
 		// we could wait for the node to be present in kubernetes api via csr sign up
 		// should be done with watcher, for now implemented as a csr controller
 		log.FromContext(ctx).Info("Created instance", "instanceName", instance.Name, "instanceType", instanceType.Name,
-			"zone", zone, "projectID", p.projectID, "region", p.region, "providerID", instance.Name,
+			"zone", zone, "projectID", p.projectID, "region", p.region, "providerID", instance.Name, "providerID", instance.Name,
 			"Labels", instance.Labels, "Tags", instance.Tags, "Status", instance.Status)
 
 		numericID, err := ownedNumericID(instance, nodeClaim)
@@ -1296,6 +1296,9 @@ func (p *DefaultProvider) buildInstance(ctx context.Context, nodeClaim *karpv1.N
 
 	// Setup karpenter built-in labels
 	p.setupInstanceLabels(instance, nodeClaim, nodeClass, ssdCount)
+	if selfHosted {
+		p.setSelfHostedClusterNameLabel(instance)
+	}
 
 	return instance, nil
 }
@@ -1848,14 +1851,37 @@ func (p *DefaultProvider) setupInstanceLabels(instance *compute.Instance, nodeCl
 // so use the same normalized keys as the instance label representation.
 // LabelClusterNameKey is used by the syncInstances API filter; LabelClusterLocationKey
 // is checked by belongsToCluster to distinguish same-named clusters in different locations.
-// Cluster name is sanitized unconditionally: a no-op for label-safe GKE names, required for
-// self-hosted FQDNs. The exact name lives only in the cluster-name metadata key.
 func (p *DefaultProvider) karpenterGCEIdentityLabels(nodeClaim *karpv1.NodeClaim, nodeClass *v1alpha1.GCENodeClass) map[string]string {
 	return map[string]string{
 		utils.SanitizeGCELabelValue(utils.LabelNodePoolKey):     nodeClaim.Labels[karpv1.NodePoolLabelKey],
 		utils.SanitizeGCELabelValue(utils.LabelGCENodeClassKey): nodeClass.Name,
-		utils.LabelClusterNameKey:                               utils.SanitizeGCELabelValue(p.clusterName),
+		utils.LabelClusterNameKey:                               p.clusterName,
 		utils.LabelClusterLocationKey:                           p.clusterLocation,
+	}
+}
+
+// selfHostedClusterNameLabel returns the GCE label that scopes instances and disks to a
+// self-hosted cluster. The value is sanitized because self-hosted cluster names are
+// often FQDNs; the exact name lives in the cluster-name metadata key.
+func (p *DefaultProvider) selfHostedClusterNameLabel() (key, value string) {
+	return utils.SanitizeGCELabelValue(utils.LabelSelfHostedClusterNameKey), utils.SanitizeGCELabelValue(p.clusterName)
+}
+
+// setSelfHostedClusterNameLabel replaces the GKE cluster-name label on the instance and
+// its disks with the self-hosted one.
+func (p *DefaultProvider) setSelfHostedClusterNameLabel(instance *compute.Instance) {
+	key, value := p.selfHostedClusterNameLabel()
+	replace := func(labels map[string]string) {
+		if _, ok := labels[utils.LabelClusterNameKey]; ok {
+			delete(labels, utils.LabelClusterNameKey)
+			labels[key] = value
+		}
+	}
+	replace(instance.Labels)
+	for _, disk := range instance.Disks {
+		if disk.InitializeParams != nil {
+			replace(disk.InitializeParams.Labels)
+		}
 	}
 }
 
@@ -1871,9 +1897,8 @@ func clusterIDBase32(clusterID string) (string, bool) {
 // cache. An instance with goog-k8s-cluster-location present must match this cluster's
 // location. An instance without the label (created by an older Karpenter version) is
 // treated as ours for backward compatibility — the GC controller separately skips
-// label-less instances to prevent cross-cluster deletion. Cluster-name is enforced in
-// syncInstances: by the GCE API label filter, and in self-hosted mode, where the
-// sanitized label is only a coarse filter, by an exact cluster-name metadata match.
+// label-less instances to prevent cross-cluster deletion. Cluster-name is enforced by the
+// GCE API label filter in syncInstances.
 //
 // TODO: once all instances carry goog-k8s-cluster-location (i.e. after all clusters have
 // been upgraded past this release and all pre-existing nodes have been rotated), replace
@@ -2088,12 +2113,17 @@ func isInstanceNotFoundError(err error) bool {
 
 func (p *DefaultProvider) syncInstances(ctx context.Context) error {
 	var instances []*Instance
+	selfHosted := options.FromContext(ctx).IsSelfHosted()
+	clusterNameKey, clusterNameValue := utils.SanitizeGCELabelValue(utils.LabelClusterNameKey), p.clusterName
+	if selfHosted {
+		clusterNameKey, clusterNameValue = p.selfHostedClusterNameLabel()
+	}
 	filter := fmt.Sprintf(
 		"(labels.%s:* AND labels.%s:* AND labels.%s:%s)",
 		utils.SanitizeGCELabelValue(utils.LabelNodePoolKey),
 		utils.SanitizeGCELabelValue(utils.LabelGCENodeClassKey),
-		utils.SanitizeGCELabelValue(utils.LabelClusterNameKey),
-		utils.SanitizeGCELabelValue(p.clusterName),
+		clusterNameKey,
+		clusterNameValue,
 	)
 
 	zones, err := p.getZonesInRegion(ctx)
@@ -2101,7 +2131,6 @@ func (p *DefaultProvider) syncInstances(ctx context.Context) error {
 		return fmt.Errorf("listing zones, %w", err)
 	}
 
-	selfHosted := options.FromContext(ctx).IsSelfHosted()
 	for _, zone := range zones {
 		req := p.computeService.Instances.List(p.projectID, zone).Filter(filter).Context(ctx)
 
@@ -2111,12 +2140,9 @@ func (p *DefaultProvider) syncInstances(ctx context.Context) error {
 			}
 
 			for _, inst := range page.Items {
-				// In self-hosted mode label sanitization is lossy (a.b.com and a-b.com
-				// collide), so the filter above is only coarse: admit an instance only
-				// when its cluster-name metadata, set from CLUSTER_NAME, equals this
-				// cluster's exact name. In gke mode the label holds the exact name, and
-				// the metadata is inherited from the source instance template, which is
-				// not required to name the cluster.
+				// Label sanitization is lossy (a.b.com and a-b.com collide), so in
+				// self-hosted mode the filter above is only coarse: admit an instance only
+				// when its cluster-name metadata equals this cluster's exact name.
 				if selfHosted && !metadata.HasValue(inst.Metadata, metadata.ClusterNameKey, p.clusterName) {
 					continue
 				}

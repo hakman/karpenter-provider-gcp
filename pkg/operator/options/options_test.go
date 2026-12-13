@@ -249,6 +249,12 @@ func TestParse_Validation(t *testing.T) {
 				"--cluster-location=us-central1", "--provision-mode=self-hosted"},
 			wantErrContains: "sanitizes to an empty GCE label value",
 		},
+		{
+			name: "self-hosted rejects cluster name sanitizing to more than 63 characters",
+			args: []string{"--project-id=my-project", "--cluster-name=a-cluster-name-that-is-longer-than-sixty-three-characters.k8s.example.com",
+				"--cluster-location=us-central1", "--provision-mode=self-hosted"},
+			wantErrContains: "longer than 63 characters",
+		},
 	}
 
 	for _, tc := range testCases {

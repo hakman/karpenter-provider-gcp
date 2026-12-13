@@ -184,6 +184,13 @@ func TestGCENodeClassCRDRejectsTheNodeClaimOwnershipLabel(t *testing.T) {
 	requireAdmitted(t, map[string]any{"labels": map[string]any{"team": "platform"}})
 }
 
+func TestGCENodeClassCRDRejectsTheSelfHostedClusterNameLabel(t *testing.T) {
+	for _, key := range []string{"karpenter.k8s.gcp/cluster-name", "karpenter-k8s-gcp-cluster-name"} {
+		requireRejected(t, map[string]any{"labels": map[string]any{key: "spoofed"}},
+			"restricted tag matching karpenter.k8s.gcp/cluster-name")
+	}
+}
+
 func TestGCENodeClassCRDSubnetRangeNamesMutuallyExclusive(t *testing.T) {
 	crd, err := os.ReadFile(crdPath())
 	require.NoError(t, err)

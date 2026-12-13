@@ -30,6 +30,8 @@ import (
 )
 
 const (
+	// MaxMetadataKeyBytes is GCE's limit on a single metadata key, in UTF-8 bytes.
+	MaxMetadataKeyBytes = 128
 	// MaxMetadataValueBytes is GCE's limit on a single metadata value, in UTF-8 bytes.
 	MaxMetadataValueBytes = 262144
 	// MaxMetadataTotalBytes is GCE's limit on the combined size of all metadata keys and
@@ -237,8 +239,8 @@ func HasValue(md *compute.Metadata, key, value string) bool {
 		return false
 	}
 	for _, item := range md.Items {
-		if item != nil && item.Key == key {
-			return lo.FromPtr(item.Value) == value
+		if item != nil && item.Key == key && item.Value != nil && *item.Value == value {
+			return true
 		}
 	}
 	return false
@@ -255,6 +257,10 @@ func ValidateComputeMetadataSize(md *compute.Metadata) error {
 	for _, item := range md.Items {
 		if item == nil {
 			continue
+		}
+		if len(item.Key) > MaxMetadataKeyBytes {
+			return fmt.Errorf("metadata key %q is %d bytes, exceeding the GCE per-key limit of %d bytes",
+				item.Key, len(item.Key), MaxMetadataKeyBytes)
 		}
 		value := lo.FromPtr(item.Value)
 		if len(value) > MaxMetadataValueBytes {

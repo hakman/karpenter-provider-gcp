@@ -18,7 +18,6 @@ package utils
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -277,11 +276,6 @@ func TestSanitizeGCELabelValue(t *testing.T) {
 			expected: "my-cluster",
 		},
 		{
-			name:     "valid GKE name with consecutive hyphens preserved verbatim",
-			input:    "prod--east",
-			expected: "prod--east",
-		},
-		{
 			name:     "FQDN cluster name maps dots to dashes",
 			input:    "poc0006.k8s.local",
 			expected: "poc0006-k8s-local",
@@ -297,11 +291,6 @@ func TestSanitizeGCELabelValue(t *testing.T) {
 			expected: "my-cluster",
 		},
 		{
-			name:     "value longer than 63 characters is truncated without trailing dash",
-			input:    strings.Repeat("a", 62) + ".example.com",
-			expected: strings.Repeat("a", 62),
-		},
-		{
 			name:     "only separators sanitizes to empty",
 			input:    "---",
 			expected: "",
@@ -312,7 +301,6 @@ func TestSanitizeGCELabelValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			result := SanitizeGCELabelValue(tc.input)
 			assert.Equal(t, tc.expected, result)
-			assert.LessOrEqual(t, len(result), 63)
 		})
 	}
 }

@@ -3122,7 +3122,7 @@ func TestSyncInstances_AdmitsOnlyExactClusterNameMetadata(t *testing.T) {
 	// All three instances carry the same sanitized label, so the server-side filter
 	// returns all of them; only the exact metadata match may survive.
 	labels := map[string]string{
-		utils.SanitizeGCELabelValue(utils.LabelClusterNameKey): utils.SanitizeGCELabelValue("a-b.com"),
+		utils.SanitizeGCELabelValue(utils.LabelSelfHostedClusterNameKey): utils.SanitizeGCELabelValue("a-b.com"),
 	}
 	gceInstance := func(name string, md *compute.Metadata) *compute.Instance {
 		return &compute.Instance{
@@ -3156,7 +3156,7 @@ func TestSyncInstances_AdmitsOnlyExactClusterNameMetadata(t *testing.T) {
 	p.clusterName = "a-b.com"
 
 	require.NoError(t, p.syncInstances(selfHostedContext()))
-	require.Contains(t, gotFilter, "labels.goog-k8s-cluster-name:a-b-com")
+	require.Contains(t, gotFilter, "labels.karpenter-k8s-gcp-cluster-name:a-b-com")
 
 	require.Equal(t, 1, p.instanceCache.ItemCount())
 	_, ok := p.instanceCache.Get("exact-match")

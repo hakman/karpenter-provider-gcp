@@ -18,9 +18,9 @@ package status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -50,63 +50,62 @@ func (c *Configuration) Reconcile(ctx context.Context, nodeClass *v1alpha1.GCENo
 	}
 
 	region := utils.RegionFromLocation(opts.ClusterLocation)
-	if msg := validateSelfHostedNodeClass(nodeClass, opts.ProjectID, region); msg != "" {
-		nodeClass.StatusConditions().SetFalse(v1alpha1.ConditionTypeConfigurationReady, invalidConfigReason, msg)
+	if err := validateSelfHostedNodeClass(nodeClass, opts.ProjectID, region); err != nil {
+		nodeClass.StatusConditions().SetFalse(v1alpha1.ConditionTypeConfigurationReady, invalidConfigReason, err.Error())
 		return reconcile.Result{}, nil
 	}
 	nodeClass.StatusConditions().SetTrue(v1alpha1.ConditionTypeConfigurationReady)
 	return reconcile.Result{}, nil
 }
 
-func validateSelfHostedNodeClass(nodeClass *v1alpha1.GCENodeClass, projectID, region string) string {
-	if msg := validateSelfHostedNetworkConfig(nodeClass.Spec.NetworkConfig, projectID, region); msg != "" {
-		return msg
+func validateSelfHostedNodeClass(nodeClass *v1alpha1.GCENodeClass, projectID, region string) error {
+	if err := validateSelfHostedNetworkConfig(nodeClass.Spec.NetworkConfig, projectID, region); err != nil {
+		return err
 	}
 	switch {
 	case !hasValidMaxPods(nodeClass.Spec.KubeletConfiguration):
-		return "spec.kubeletConfiguration.maxPods must be set and >= 1 in self-hosted mode"
+		return errors.New("spec.kubeletConfiguration.maxPods must be set and >= 1 in self-hosted mode")
 	case !hasBootDisk(nodeClass.Spec.Disks):
-		return "spec.disks must contain a boot disk in self-hosted mode"
+		return errors.New("spec.disks must contain a boot disk in self-hosted mode")
 	case nodeClass.Spec.AutoGPUTaint:
-		return "spec.autoGPUTaint is not supported in self-hosted mode"
+		return errors.New("spec.autoGPUTaint is not supported in self-hosted mode")
 	case nodeClass.Spec.LinuxNodeConfig != nil:
-		return "spec.linuxNodeConfig is not supported in self-hosted mode"
+		return errors.New("spec.linuxNodeConfig is not supported in self-hosted mode")
 	case nodeClass.Spec.GPUSharingConfig != nil:
-		return "spec.gpuSharingConfig is not supported in self-hosted mode"
+		return errors.New("spec.gpuSharingConfig is not supported in self-hosted mode")
 	case hasSecondaryBootDisk(nodeClass.Spec.Disks):
-		return "spec.disks[].secondaryBootImage and secondaryBootMode are not supported in self-hosted mode"
+		return errors.New("spec.disks[].secondaryBootImage and secondaryBootMode are not supported in self-hosted mode")
 	case hasUnsupportedSelfHostedKubeletConfig(nodeClass.Spec.KubeletConfiguration):
-		return "spec.kubeletConfiguration only supports binpacking fields (maxPods, podsPerCore, systemReserved, kubeReserved, evictionHard) in self-hosted mode"
+		return errors.New("spec.kubeletConfiguration only supports binpacking fields (maxPods, podsPerCore, systemReserved, kubeReserved, evictionHard) in self-hosted mode")
 	default:
-		return ""
+		return nil
 	}
 }
 
-func validateSelfHostedNetworkConfig(cfg *v1alpha1.NetworkConfig, projectID, region string) string {
+func validateSelfHostedNetworkConfig(cfg *v1alpha1.NetworkConfig, projectID, region string) error {
 	if cfg == nil || cfg.Subnetwork == "" {
-		return "spec.networkConfig.subnetwork is required in self-hosted mode"
+		return errors.New("spec.networkConfig.subnetwork is required in self-hosted mode")
 	}
-	if msg := validateSubnetworkInRegion("", cfg.Subnetwork, projectID, region); msg != "" {
-		return msg
+	if err := validateSubnetworkInRegion("", cfg.Subnetwork, projectID, region); err != nil {
+		return err
 	}
 	for _, extra := range cfg.AdditionalNetworkInterfaces {
-		if msg := validateSubnetworkInRegion(extra.Network, extra.Subnetwork, projectID, region); msg != "" {
-			return msg
+		if err := validateSubnetworkInRegion(extra.Network, extra.Subnetwork, projectID, region); err != nil {
+			return err
 		}
 	}
-	return ""
+	return nil
 }
 
-func validateSubnetworkInRegion(network, subnetwork, projectID, region string) string {
-	ref, err := subnet.CanonicalSubnetworkRef(network, subnetwork, projectID, region)
+func validateSubnetworkInRegion(network, subnetwork, projectID, region string) error {
+	subnetworkRegion, err := subnet.SubnetworkRegion(network, subnetwork, projectID, region)
 	if err != nil {
-		return err.Error()
+		return err
 	}
-	parts := strings.Split(ref, "/")
-	if region != "" && len(parts) == 6 && parts[3] != region {
-		return fmt.Sprintf("subnetwork %q is in region %q, expected controller region %q", subnetwork, parts[3], region)
+	if subnetworkRegion != region {
+		return fmt.Errorf("subnetwork %q is in region %q, expected controller region %q", subnetwork, subnetworkRegion, region)
 	}
-	return ""
+	return nil
 }
 
 func hasValidMaxPods(kc *v1alpha1.KubeletConfiguration) bool {
@@ -130,20 +129,18 @@ func hasUnsupportedSelfHostedKubeletConfig(kc *v1alpha1.KubeletConfiguration) bo
 	if kc == nil {
 		return false
 	}
-	return slices.Contains([]bool{
-		len(kc.ClusterDNS) > 0,
-		len(kc.EvictionSoft) > 0,
-		len(kc.EvictionSoftGracePeriod) > 0,
-		kc.EvictionMaxPodGracePeriod != nil,
-		kc.ImageGCHighThresholdPercent != nil,
-		kc.ImageGCLowThresholdPercent != nil,
-		kc.CPUCFSQuota != nil,
-		kc.CPUManagerPolicy != "",
-		kc.SerializeImagePulls != nil,
-		kc.MaxParallelImagePulls != nil,
-		kc.FailSwapOn != nil,
-		kc.MemorySwap != nil,
-		kc.ShutdownGracePeriod != nil,
-		kc.ShutdownGracePeriodCriticalPods != nil,
-	}, true)
+	return len(kc.ClusterDNS) > 0 ||
+		len(kc.EvictionSoft) > 0 ||
+		len(kc.EvictionSoftGracePeriod) > 0 ||
+		kc.EvictionMaxPodGracePeriod != nil ||
+		kc.ImageGCHighThresholdPercent != nil ||
+		kc.ImageGCLowThresholdPercent != nil ||
+		kc.CPUCFSQuota != nil ||
+		kc.CPUManagerPolicy != "" ||
+		kc.SerializeImagePulls != nil ||
+		kc.MaxParallelImagePulls != nil ||
+		kc.FailSwapOn != nil ||
+		kc.MemorySwap != nil ||
+		kc.ShutdownGracePeriod != nil ||
+		kc.ShutdownGracePeriodCriticalPods != nil
 }

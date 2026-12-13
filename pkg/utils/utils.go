@@ -35,11 +35,13 @@ const (
 	// launched for, so an existing VM is only associated with its own NodeClaim.
 	LabelNodeClaimUIDKey string = "karpenter.k8s.gcp/nodeclaim-uid"
 	LabelClusterNameKey  string = "goog-k8s-cluster-name"
+	// LabelSelfHostedClusterNameKey is the GCE label that scopes instances and disks to a
+	// self-hosted cluster. It differs from LabelClusterNameKey so gke and self-hosted
+	// clusters in one project never list each other's instances.
+	LabelSelfHostedClusterNameKey string = "karpenter.k8s.gcp/cluster-name"
 	// LabelClusterLocationKey is a well-known GCE label key used by GKE. The value is the
 	// cluster's location (region or zone, e.g. "us-central1" or "us-central1-f").
 	LabelClusterLocationKey string = "goog-k8s-cluster-location"
-	// maxGCELabelValueLength is the GCE limit for label keys and values.
-	maxGCELabelValueLength = 63
 )
 
 func IsBareMetalInstanceType(name string) bool {
@@ -72,29 +74,12 @@ func RegionFromLocation(location string) string {
 	return location
 }
 
-var (
-	validGCELabelValueRegexp = regexp.MustCompile("^[a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?$")
-	nonAlphanumericRegexp    = regexp.MustCompile("[^a-zA-Z0-9]+")
-)
-
 func SanitizeGCELabelValue(s string) string {
-	// Preserve already-valid GCE label values verbatim (including GKE cluster names
-	// containing consecutive hyphens such as "prod--east") so existing labels stay
-	// unchanged across upgrades.
-	if validGCELabelValueRegexp.MatchString(s) {
-		return s
-	}
-
-	sanitized := nonAlphanumericRegexp.ReplaceAllString(s, "-")
+	re := regexp.MustCompile("[^a-zA-Z0-9]+")
+	sanitized := re.ReplaceAllString(s, "-")
 
 	sanitized = strings.Trim(sanitized, "-")
-	sanitized = strings.ToLower(sanitized)
-	// Self-hosted cluster names are often FQDNs and can exceed the GCE label value
-	// limit; truncate so Instances.Insert does not reject the label.
-	if len(sanitized) > maxGCELabelValueLength {
-		sanitized = strings.TrimRight(sanitized[:maxGCELabelValueLength], "-")
-	}
-	return sanitized
+	return strings.ToLower(sanitized)
 }
 
 func ResolveReservedResource(instanceType string, cpuMCore, memoryMiB, bootDiskGiB, totalSSDGiB, localSSDCount int64) (int64, int64, int64, int64, int64) {

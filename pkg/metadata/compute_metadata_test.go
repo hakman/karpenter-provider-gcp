@@ -287,7 +287,7 @@ func TestHasValue(t *testing.T) {
 	md := &compute.Metadata{Items: []*compute.MetadataItems{
 		nil,
 		{Key: "cluster-name", Value: lo.ToPtr("a-b.com")},
-		{Key: "empty-value"},
+		{Key: "empty-value", Value: lo.ToPtr("")},
 	}}
 
 	require.False(t, HasValue(nil, "cluster-name", "a-b.com"))
@@ -312,6 +312,11 @@ func TestValidateComputeMetadataSize(t *testing.T) {
 		{
 			name: "under limits",
 			md:   SelfHostedComputeMetadata("cluster", strings.Repeat("x", MaxMetadataValueBytes), nil),
+		},
+		{
+			name:            "key over limit",
+			md:              SelfHostedComputeMetadata("cluster", "", CustomMetadata{strings.Repeat("k", MaxMetadataKeyBytes+1): "v"}),
+			wantErrContains: []string{"per-key limit of 128 bytes"},
 		},
 		{
 			name: "single value over limit",

@@ -186,6 +186,16 @@ func CanonicalSubnetworkRef(network, subnetwork, defaultProject, defaultRegion s
 	return ref.String(), nil
 }
 
+// SubnetworkRegion returns the region of a subnetwork reference in any form
+// CanonicalSubnetworkRef accepts.
+func SubnetworkRegion(network, subnetwork, defaultProject, defaultRegion string) (string, error) {
+	ref, err := resolveTarget(network, subnetwork, defaultProject, defaultRegion)
+	if err != nil {
+		return "", err
+	}
+	return ref.region, nil
+}
+
 func resolveTarget(network, subnetwork, defaultProject, region string) (subnetworkRef, error) {
 	parts, err := resourceParts(subnetwork)
 	if err != nil {
@@ -209,17 +219,14 @@ func resolveTarget(network, subnetwork, defaultProject, region string) (subnetwo
 }
 
 func resolveTargetProject(network, subnetwork, defaultProject string) (string, error) {
-	if network != "" {
-		project, err := networkProject(network)
-		if err != nil {
-			return "", fmt.Errorf("resolving subnetwork %q: %w", subnetwork, err)
-		}
-		return project, nil
-	}
-	if defaultProject != "" {
+	if network == "" && defaultProject != "" {
 		return defaultProject, nil
 	}
-	return "", fmt.Errorf("resolving subnetwork %q: network is empty and no default project is configured", subnetwork)
+	project, err := networkProject(network)
+	if err != nil {
+		return "", fmt.Errorf("resolving subnetwork %q: %w", subnetwork, err)
+	}
+	return project, nil
 }
 
 func networkProject(network string) (string, error) {

@@ -124,13 +124,15 @@ func TestBuildInstance_SelfHostedRendersOnlyOwnedMetadataAndTags(t *testing.T) {
 	}
 	require.Equal(t, "my-pool", instance.Labels[utils.SanitizeGCELabelValue(utils.LabelNodePoolKey)])
 	require.Equal(t, "self-hosted", instance.Labels[utils.SanitizeGCELabelValue(utils.LabelGCENodeClassKey)])
-	require.Equal(t, "poc0006-k8s-local", instance.Labels[utils.SanitizeGCELabelValue(utils.LabelClusterNameKey)])
+	require.Equal(t, "poc0006-k8s-local", instance.Labels[utils.SanitizeGCELabelValue(utils.LabelSelfHostedClusterNameKey)])
+	require.NotContains(t, instance.Labels, utils.LabelClusterNameKey, "the GKE cluster-name label must not be set in self-hosted mode")
 	require.Equal(t, "us-central1", instance.Labels[utils.SanitizeGCELabelValue(utils.LabelClusterLocationKey)])
 	require.Equal(t, "2", instance.Labels[utils.SanitizeGCELabelValue(v1alpha1.LabelInstanceLocalSsdCount)])
 
 	// Persistent disks inherit the same sanitized cluster identity label.
 	require.Len(t, instance.Disks, 1)
-	require.Equal(t, "poc0006-k8s-local", instance.Disks[0].InitializeParams.Labels[utils.LabelClusterNameKey])
+	require.Equal(t, "poc0006-k8s-local", instance.Disks[0].InitializeParams.Labels[utils.SanitizeGCELabelValue(utils.LabelSelfHostedClusterNameKey)])
+	require.NotContains(t, instance.Disks[0].InitializeParams.Labels, utils.LabelClusterNameKey)
 
 	// Network: omitted so GCE infers the VPC from the canonical subnetwork; private by
 	// default with no alias ranges when podRange is empty.

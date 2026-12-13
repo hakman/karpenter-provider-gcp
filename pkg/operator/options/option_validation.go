@@ -49,10 +49,14 @@ func (o *Options) validateProvisionMode() error {
 			defaultNodePoolTemplateNameFlagName, defaultNodePoolTemplateNameEnvVarName, provisionModeFlagName, ProvisionModeSelfHosted)
 	}
 	// The GC label carries the sanitized cluster name; startup fails if sanitization
-	// would produce an empty value.
-	if utils.SanitizeGCELabelValue(o.ClusterName) == "" {
+	// would produce an empty value or one over the GCE label value limit.
+	sanitized := utils.SanitizeGCELabelValue(o.ClusterName)
+	if sanitized == "" {
 		return fmt.Errorf("cluster name %q sanitizes to an empty GCE label value; set a %s containing at least one alphanumeric character",
 			o.ClusterName, gkeClusterFlagName)
+	}
+	if len(sanitized) > 63 {
+		return fmt.Errorf("cluster name %q sanitizes to a GCE label value longer than 63 characters", o.ClusterName)
 	}
 	return nil
 }

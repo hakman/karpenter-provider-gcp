@@ -650,6 +650,9 @@ spec:
                 - message: tag contains a restricted tag matching karpenter.k8s.gcp/nodeclaim-uid
                   rule: self.all(k, k != 'karpenter.k8s.gcp/nodeclaim-uid' && k !=
                     'karpenter-k8s-gcp-nodeclaim-uid')
+                - message: tag contains a restricted tag matching karpenter.k8s.gcp/cluster-name
+                  rule: self.all(k, k != 'karpenter.k8s.gcp/cluster-name' && k !=
+                    'karpenter-k8s-gcp-cluster-name')
               linuxNodeConfig:
                 description: |-
                   LinuxNodeConfig configures the Linux kernel of provisioned nodes.
