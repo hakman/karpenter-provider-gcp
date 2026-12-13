@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/csr"
+	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/nodecreation"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/nodepooltemplate"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/operator/options"
 )
@@ -33,13 +34,14 @@ func TestGKEControllers_OmittedInSelfHostedMode(t *testing.T) {
 	gkeCtx := options.ToContext(context.Background(), &options.Options{
 		ProvisionMode: options.ProvisionModeGKE,
 	})
-	gkeSet := gkeControllers(gkeCtx, nil, nil)
-	require.Len(t, gkeSet, 2)
+	gkeSet := gkeControllers(gkeCtx, nil, nil, nil, nil, nil)
+	require.Len(t, gkeSet, 3)
 	require.IsType(t, &nodepooltemplate.Controller{}, gkeSet[0])
 	require.IsType(t, &csr.Controller{}, gkeSet[1])
+	require.IsType(t, &nodecreation.Controller{}, gkeSet[2])
 
 	selfHostedCtx := options.ToContext(context.Background(), &options.Options{
 		ProvisionMode: options.ProvisionModeSelfHosted,
 	})
-	require.Empty(t, gkeControllers(selfHostedCtx, nil, nil))
+	require.Empty(t, gkeControllers(selfHostedCtx, nil, nil, nil, nil, nil))
 }

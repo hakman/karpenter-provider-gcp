@@ -325,7 +325,6 @@ func TestCreateWithPartialImages(t *testing.T) {
 						Labels: map[string]string{
 							utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey): string(claim.UID),
 						},
-						Metadata: &compute.Metadata{Items: []*compute.MetadataItems{{Key: "cluster-name", Value: lo.ToPtr("cluster")}}},
 					}}}
 				}
 				_ = json.NewEncoder(w).Encode(&compute.InstanceAggregatedList{Items: items})

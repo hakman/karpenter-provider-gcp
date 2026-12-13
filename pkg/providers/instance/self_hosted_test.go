@@ -482,20 +482,20 @@ func TestAdopt_IgnoresForeignClusterInstance(t *testing.T) {
 	p.clusterName = "poc0006.k8s.local"
 	p.clusterLocation = "us-central1"
 
-	found, err := p.findInstanceByNodeClaim(context.Background(), &karpv1.NodeClaim{ObjectMeta: metav1.ObjectMeta{Name: "claim-1"}})
+	found, err := p.findInstanceByNodeClaim(selfHostedContext(), &karpv1.NodeClaim{ObjectMeta: metav1.ObjectMeta{Name: "claim-1"}})
 	require.NoError(t, err)
 	require.NotNil(t, found)
 	require.Equal(t, "zones/us-central1-b", found.Zone)
 
-	_, exists, err := p.isInstanceExists(context.Background(), "us-central1-a", "karpenter-claim-1")
+	_, exists, err := p.isInstanceExists(selfHostedContext(), "us-central1-a", "karpenter-claim-1")
 	require.NoError(t, err)
 	require.False(t, exists, "foreign cluster-name VM must not be adopted")
 
-	_, exists, err = p.isInstanceExists(context.Background(), "us-central1-c", "karpenter-claim-1")
+	_, exists, err = p.isInstanceExists(selfHostedContext(), "us-central1-c", "karpenter-claim-1")
 	require.NoError(t, err)
 	require.False(t, exists, "same-name VM from another cluster location must not be adopted")
 
-	inst, exists, err := p.isInstanceExists(context.Background(), "us-central1-b", "karpenter-claim-1")
+	inst, exists, err := p.isInstanceExists(selfHostedContext(), "us-central1-b", "karpenter-claim-1")
 	require.NoError(t, err)
 	require.True(t, exists)
 	require.Equal(t, "karpenter-claim-1", inst.Name)

@@ -429,7 +429,7 @@ func (p *DefaultProvider) isInstanceExists(ctx context.Context, zone, instanceNa
 		}
 		return nil, false, fmt.Errorf("failed to get instance: %w", err)
 	}
-	if !p.ownsComputeInstance(instance) {
+	if !p.ownsComputeInstance(ctx, instance) {
 		return nil, false, nil
 	}
 	return instance, true, nil
@@ -447,7 +447,7 @@ func (p *DefaultProvider) findInstanceByNodeClaim(ctx context.Context, nodeClaim
 				continue
 			}
 			for _, i := range items.Instances {
-				if !p.ownsComputeInstance(i) {
+				if !p.ownsComputeInstance(ctx, i) {
 					continue
 				}
 				instance = i
@@ -462,11 +462,11 @@ func (p *DefaultProvider) findInstanceByNodeClaim(ctx context.Context, nodeClaim
 	return instance, nil
 }
 
-// ownsComputeInstance reports whether inst belongs to this cluster: its
-// cluster-name metadata must equal clusterName (when set) and any stamped
+// ownsComputeInstance reports whether inst belongs to this cluster: in self-hosted
+// mode its cluster-name metadata must equal clusterName, and any stamped
 // cluster-location label must match clusterLocation.
-func (p *DefaultProvider) ownsComputeInstance(inst *compute.Instance) bool {
-	if p.clusterName != "" && !metadata.HasValue(inst.Metadata, metadata.ClusterNameKey, p.clusterName) {
+func (p *DefaultProvider) ownsComputeInstance(ctx context.Context, inst *compute.Instance) bool {
+	if options.FromContext(ctx).IsSelfHosted() && !metadata.HasValue(inst.Metadata, metadata.ClusterNameKey, p.clusterName) {
 		return false
 	}
 	return p.matchesClusterLocation(inst.Labels)
@@ -1872,8 +1872,8 @@ func clusterIDBase32(clusterID string) (string, bool) {
 // location. An instance without the label (created by an older Karpenter version) is
 // treated as ours for backward compatibility — the GC controller separately skips
 // label-less instances to prevent cross-cluster deletion. Cluster-name is enforced in
-// syncInstances: the sanitized label is only a coarse server-side filter, and admission
-// requires an exact cluster-name metadata match.
+// syncInstances: by the GCE API label filter, and in self-hosted mode, where the
+// sanitized label is only a coarse filter, by an exact cluster-name metadata match.
 //
 // TODO: once all instances carry goog-k8s-cluster-location (i.e. after all clusters have
 // been upgraded past this release and all pre-existing nodes have been rotated), replace
@@ -2101,6 +2101,7 @@ func (p *DefaultProvider) syncInstances(ctx context.Context) error {
 		return fmt.Errorf("listing zones, %w", err)
 	}
 
+	selfHosted := options.FromContext(ctx).IsSelfHosted()
 	for _, zone := range zones {
 		req := p.computeService.Instances.List(p.projectID, zone).Filter(filter).Context(ctx)
 
@@ -2110,11 +2111,13 @@ func (p *DefaultProvider) syncInstances(ctx context.Context) error {
 			}
 
 			for _, inst := range page.Items {
-				// Label sanitization is lossy (a.b.com and a-b.com collide), so the filter
-				// above is only coarse: admit an instance only when its cluster-name
-				// metadata equals this cluster's exact name — inherited from the source
-				// template in gke mode, set from CLUSTER_NAME in self-hosted.
-				if !metadata.HasValue(inst.Metadata, metadata.ClusterNameKey, p.clusterName) {
+				// In self-hosted mode label sanitization is lossy (a.b.com and a-b.com
+				// collide), so the filter above is only coarse: admit an instance only
+				// when its cluster-name metadata, set from CLUSTER_NAME, equals this
+				// cluster's exact name. In gke mode the label holds the exact name, and
+				// the metadata is inherited from the source instance template, which is
+				// not required to name the cluster.
+				if selfHosted && !metadata.HasValue(inst.Metadata, metadata.ClusterNameKey, p.clusterName) {
 					continue
 				}
 				instance := &Instance{

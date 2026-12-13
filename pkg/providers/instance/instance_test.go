@@ -612,7 +612,6 @@ func TestInventoryDoesNotRecordLaunchIncarnation(t *testing.T) {
 					utils.SanitizeGCELabelValue(utils.LabelGCENodeClassKey): "test-class",
 					utils.SanitizeGCELabelValue(utils.LabelClusterNameKey):  "test-cluster",
 				},
-				Metadata: computeMetadataValues(map[string]string{metadata.ClusterNameKey: "test-cluster"}),
 			}}})
 		default:
 			http.NotFound(w, r)
@@ -3108,10 +3107,10 @@ func TestBelongsToCluster(t *testing.T) {
 }
 
 // TestSyncInstances_AdmitsOnlyExactClusterNameMetadata proves the sanitized label filter
-// is only coarse: sanitization is lossy (a.b.com and a-b.com both map to a-b-com), so an
-// instance is admitted only when its cluster-name metadata equals the exact cluster
-// name. syncInstances never consults the provision mode, so this single test covers both
-// gke and self-hosted deployments.
+// is only coarse in self-hosted mode: sanitization is lossy (a.b.com and a-b.com both map
+// to a-b-com), so an instance is admitted only when its cluster-name metadata equals the
+// exact cluster name. In gke mode the label holds the exact name and the metadata, which
+// is inherited from the source instance template, is not consulted.
 func TestSyncInstances_AdmitsOnlyExactClusterNameMetadata(t *testing.T) {
 	t.Parallel()
 
@@ -3156,7 +3155,7 @@ func TestSyncInstances_AdmitsOnlyExactClusterNameMetadata(t *testing.T) {
 	}))
 	p.clusterName = "a-b.com"
 
-	require.NoError(t, p.syncInstances(context.Background()))
+	require.NoError(t, p.syncInstances(selfHostedContext()))
 	require.Contains(t, gotFilter, "labels.goog-k8s-cluster-name:a-b-com")
 
 	require.Equal(t, 1, p.instanceCache.ItemCount())
@@ -3168,6 +3167,31 @@ func TestSyncInstances_AdmitsOnlyExactClusterNameMetadata(t *testing.T) {
 	p.clusterName = "prod--east"
 	require.NoError(t, p.syncInstances(context.Background()))
 	require.Contains(t, gotFilter, "labels.goog-k8s-cluster-name:prod--east")
+}
+
+// TestSyncInstances_GKEModeIgnoresClusterNameMetadata covers gke mode, where the label
+// holds the exact cluster name: an instance stays admitted whatever cluster-name its
+// source instance template carried.
+func TestSyncInstances_GKEModeIgnoresClusterNameMetadata(t *testing.T) {
+	t.Parallel()
+
+	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/projects/test-project/regions/us-central1"):
+			writeJSON(w, &compute.Region{Zones: []string{"projects/test-project/zones/us-central1-a"}})
+		case strings.HasSuffix(r.URL.Path, "/projects/test-project/zones/us-central1-a/instances"):
+			writeJSON(w, &compute.InstanceList{Items: []*compute.Instance{
+				{Name: "other-cluster-name", MachineType: "machineTypes/e2-standard-2", Metadata: computeMetadataValues(map[string]string{metadata.ClusterNameKey: "other-cluster"})},
+				{Name: "no-metadata", MachineType: "machineTypes/e2-standard-2"},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	p.clusterName = "test-cluster"
+
+	require.NoError(t, p.syncInstances(context.Background()))
+	require.Equal(t, 2, p.instanceCache.ItemCount())
 }
 
 func TestBuildInstanceTags(t *testing.T) {

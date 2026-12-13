@@ -475,7 +475,6 @@ func runCreateScenario(t *testing.T, config createConfig) createResult { //nolin
 						utils.SanitizeGCELabelValue(v1alpha1.LabelInstanceLocalSsdCount): "4",
 						utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey):          string(adoptedClaimUID),
 					},
-					Metadata: &compute.Metadata{Items: []*compute.MetadataItems{{Key: metadata.ClusterNameKey, Value: lo.ToPtr("cluster")}}},
 				}}}
 			}
 			reproWriteJSON(w, &compute.InstanceAggregatedList{Items: items})

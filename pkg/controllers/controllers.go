@@ -76,10 +76,9 @@ func NewController(
 		controllerspricing.NewController(pricingProvider),
 		nodeclaimgc.NewController(kubeClient, cloudProvider),
 		gcecustommachinetype.NewController(kubeClient, authOptions, gkeProvider),
-		nodecreation.NewController(kubeClient, gkeProvider, recorder, options.FromContext(ctx).ProjectID),
 	}
 
-	controllers = append(controllers, gkeControllers(ctx, kubernetesInterface, nodePoolTemplateProvider)...)
+	controllers = append(controllers, gkeControllers(ctx, kubeClient, kubernetesInterface, recorder, nodePoolTemplateProvider, gkeProvider)...)
 
 	if options.FromContext(ctx).Interruption {
 		controllers = append(controllers, interruption.NewController(
@@ -100,12 +99,16 @@ func NewController(
 }
 
 // gkeControllers returns the GKE-only controllers: self-hosted clusters have no GKE
-// bootstrap templates to sync, and auto-approving kubelet CSRs would bypass the
-// distribution's own node authorization.
+// bootstrap templates to sync, auto-approving kubelet CSRs would bypass the
+// distribution's own node authorization, and Node creation depends on the GKE
+// cluster config and on the enrollment the CSR controller records.
 func gkeControllers(
 	ctx context.Context,
+	kubeClient client.Client,
 	kubernetesInterface kubernetes.Interface,
+	recorder events.Recorder,
 	nodePoolTemplateProvider providernodepooltemplate.Provider,
+	gkeProvider gke.Provider,
 ) []controller.Controller {
 	if options.FromContext(ctx).IsSelfHosted() {
 		return nil
@@ -113,5 +116,6 @@ func gkeControllers(
 	return []controller.Controller{
 		nodepooltemplate.NewController(nodePoolTemplateProvider),
 		csr.NewController(kubernetesInterface),
+		nodecreation.NewController(kubeClient, gkeProvider, recorder, options.FromContext(ctx).ProjectID),
 	}
 }
