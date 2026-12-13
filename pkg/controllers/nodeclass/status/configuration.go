@@ -129,18 +129,20 @@ func hasUnsupportedSelfHostedKubeletConfig(kc *v1alpha1.KubeletConfiguration) bo
 	if kc == nil {
 		return false
 	}
-	return len(kc.ClusterDNS) > 0 ||
-		len(kc.EvictionSoft) > 0 ||
-		len(kc.EvictionSoftGracePeriod) > 0 ||
-		kc.EvictionMaxPodGracePeriod != nil ||
-		kc.ImageGCHighThresholdPercent != nil ||
-		kc.ImageGCLowThresholdPercent != nil ||
-		kc.CPUCFSQuota != nil ||
-		kc.CPUManagerPolicy != "" ||
-		kc.SerializeImagePulls != nil ||
-		kc.MaxParallelImagePulls != nil ||
-		kc.FailSwapOn != nil ||
-		kc.MemorySwap != nil ||
-		kc.ShutdownGracePeriod != nil ||
-		kc.ShutdownGracePeriodCriticalPods != nil
+	return slices.Contains([]bool{
+		len(kc.ClusterDNS) > 0,
+		len(kc.EvictionSoft) > 0,
+		len(kc.EvictionSoftGracePeriod) > 0,
+		kc.EvictionMaxPodGracePeriod != nil,
+		kc.ImageGCHighThresholdPercent != nil,
+		kc.ImageGCLowThresholdPercent != nil,
+		kc.CPUCFSQuota != nil,
+		kc.CPUManagerPolicy != "",
+		kc.SerializeImagePulls != nil,
+		kc.MaxParallelImagePulls != nil,
+		kc.FailSwapOn != nil,
+		kc.MemorySwap != nil,
+		kc.ShutdownGracePeriod != nil,
+		kc.ShutdownGracePeriodCriticalPods != nil,
+	}, true)
 }
